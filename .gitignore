@@ -1,0 +1,31 @@
+# Nextflow runtime
+.nextflow/
+.nextflow.log*
+work/
+
+# Local/stub/test outputs
+stub_out/
+results/
+nf_results/
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Generated workflow outputs / sensitive data
+*.tsv
+*.tsv.gz
+*.tsv.bgz
+*.bgz
+*.csv
+*.parquet
+
+# Reports/logs
+*.log
+*.html
+
+# OS/editor
+.DS_Store
+.vscode/
+.idea/
