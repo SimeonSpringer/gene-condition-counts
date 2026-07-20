@@ -1,0 +1,7 @@
+hail
+google-cloud-bigquery
+google-cloud-bigquery-storage
+pandas
+pyarrow
+requests
+numpy
