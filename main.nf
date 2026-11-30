@@ -101,7 +101,10 @@ process EXTRACT_GENE_CARRIER_STATUS_HAIL {
     path "participant_gene_status.tsv.bgz", emit: participant_status
 
     script:
-    def require_coding_arg = require_coding ? "--require-coding true" : "--require-coding false"
+    // Pass the value through as text: on newer Nextflow, "--require_coding false"
+    // from the command line arrives as the string "false", which Groovy treats
+    // as true. The Python script parses true/false itself.
+    def require_coding_arg = "--require-coding ${require_coding}"
 
     """
     set -euo pipefail
