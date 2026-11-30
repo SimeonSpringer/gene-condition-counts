@@ -30,6 +30,17 @@ OUTDIR="${SCRIPT_DIR}/results/${RUN_ID}"
 # Never try to reach the public plugin registry or GitHub.
 export NXF_OFFLINE=true
 
+# Dataproc sets JAVA_HOME to Java 11 for Spark/Hail, but Nextflow needs 17+.
+# Run Nextflow on the java found on PATH (or NXF_JAVA_HOME if you set it),
+# and hand the original JAVA_HOME back to the pipeline steps (see
+# beforeScript in nextflow.config) so Hail/Spark still use Java 11.
+export TASK_JAVA_HOME="${JAVA_HOME:-}"
+if [ -z "${NXF_JAVA_HOME:-}" ]; then
+  NXF_JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+  export NXF_JAVA_HOME
+fi
+echo "Nextflow Java: ${NXF_JAVA_HOME}   Pipeline-step JAVA_HOME: ${TASK_JAVA_HOME:-<unset>}"
+
 nextflow run "${SCRIPT_DIR}/main.nf" \
   --gene "${GENE}" \
   --google_project "${GOOGLE_CLOUD_PROJECT}" \
