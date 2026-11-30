@@ -13,6 +13,10 @@ params.reference_genome = "GRCh38"
 params.min_call_fraction = 0.95
 
 params.variant_list = null
+
+// Optional: precomputed gene_cds_intervals.tsv (local path or gs://).
+// Use this if rest.ensembl.org is not reachable from the workspace.
+params.intervals = null
 params.require_coding = true
 params.condition_batch_size = 10000
 
@@ -40,13 +44,25 @@ process GET_GENE_CDS_INTERVALS {
     input:
     val gene
     val reference_genome
+    val precomputed_intervals
 
     output:
     path "gene_cds_intervals.tsv", emit: intervals
 
     script:
+    if (precomputed_intervals)
     """
-    bin/get_gene_cds_intervals.py \\
+    set -euo pipefail
+    if [[ "${precomputed_intervals}" == gs://* ]]; then
+      gsutil cp "${precomputed_intervals}" gene_cds_intervals.tsv
+    else
+      cp "${precomputed_intervals}" gene_cds_intervals.tsv
+    fi
+    test -s gene_cds_intervals.tsv
+    """
+    else
+    """
+    python3 ${projectDir}/bin/get_gene_cds_intervals.py \\
       --gene "${gene}" \\
       --reference-genome "${reference_genome}" \\
       --output gene_cds_intervals.tsv
@@ -102,7 +118,7 @@ process EXTRACT_GENE_CARRIER_STATUS_HAIL {
       VARIANT_LIST_ARG="--variant-list variant_list.tsv"
     fi
 
-    bin/extract_gene_carrier_status_hail.py \\
+    python3 ${projectDir}/bin/extract_gene_carrier_status_hail.py \\
       --gene "${gene}" \\
       --vds-path "${vds_path}" \\
       --vat-path "${vat_path}" \\
@@ -172,7 +188,7 @@ process QUERY_CONDITIONS_BY_STATUS {
 
     gzip -cd participant_gene_status.tsv.bgz > participant_gene_status.tsv
 
-    bin/query_conditions_by_status.py \\
+    python3 ${projectDir}/bin/query_conditions_by_status.py \\
       --participant-status participant_gene_status.tsv \\
       --google-project "${google_project}" \\
       --cdr-dataset "${cdr_dataset}" \\
@@ -213,7 +229,7 @@ process COMPARE_CONDITION_COUNTS {
 
     gzip -cd participant_gene_status.tsv.bgz > participant_gene_status.tsv
 
-    bin/compare_condition_counts.py \\
+    python3 ${projectDir}/bin/compare_condition_counts.py \\
       --conditions participant_conditions_by_status.tsv \\
       --participant-status participant_gene_status.tsv \\
       --gene "${gene}" \\
@@ -255,9 +271,14 @@ workflow {
         error "Missing required parameter: --outdir"
     }
 
+    if (params.outdir.toString().startsWith("gs://")) {
+        error "--outdir must be a local path (gs:// output needs the nf-google plugin, which cannot be downloaded in the Controlled Tier). Copy results to your bucket afterwards with gsutil."
+    }
+
     intervals_result = GET_GENE_CDS_INTERVALS(
         params.gene,
-        params.reference_genome
+        params.reference_genome,
+        params.intervals ?: ""
     )
 
     status_result = EXTRACT_GENE_CARRIER_STATUS_HAIL(
@@ -269,7 +290,7 @@ workflow {
         params.coding_terms,
         params.min_call_fraction,
         params.google_project,
-        params.variant_list,
+        params.variant_list ?: "",
         params.require_coding
     )
 

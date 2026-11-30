@@ -51,3 +51,58 @@ zcat participant_gene_status.tsv.bgz | cut -f7 | sort | uniq -c
 - When `--variant-list` is absent, the VDS is prefiltered to gene intervals before densification.
 - When `--variant-list` is supplied and `--require-coding false`, VAT import is skipped.
 - Gene-wide coding analysis still uses VAT.
+
+## Running the Nextflow pipeline in the AoU Controlled Tier
+
+The managed Workbench Nextflow runner (GCP Batch executor) cannot run in the
+Controlled Tier: Batch VMs have no internet access, so Nextflow cannot download
+the `nf-google` plugin and fails at startup (the confusing
+`UnknownFormatConversionException: Conversion = '4'` is Nextflow bug
+nextflow-io/nextflow#6610 hiding that network error).
+
+Instead, run Nextflow with the **local executor from inside the Dataproc (Hail)
+app**, where Hail/Spark and BigQuery already work:
+
+```bash
+cd /home/dataproc/workspace/gene-condition-counts
+pip install -r requirements.txt   # scipy is needed for Fisher p-values
+nextflow -version                 # see "Installing Nextflow offline" if missing
+
+export RESULTS_BUCKET=gs://<your-workspace-bucket>   # optional
+./run_local.sh CTSC
+```
+
+Rules that keep Nextflow from needing the internet:
+
+- `--outdir` must be a local path. `gs://` outputs need `nf-google`.
+  `run_local.sh` writes locally and then copies to `$RESULTS_BUCKET` with gsutil.
+- Pass `gs://` inputs (`--variant_list`, `--intervals`) as strings. The processes
+  copy them with gsutil, so Nextflow never stages cloud files itself.
+- `NXF_OFFLINE=true` is set by `run_local.sh`.
+
+### Gene intervals without Ensembl
+
+`GET_GENE_CDS_INTERVALS` calls `https://rest.ensembl.org`. Test from the app:
+
+```bash
+curl -sS -m 10 https://rest.ensembl.org/info/ping?content-type=application/json
+```
+
+If that is blocked, run `bin/get_gene_cds_intervals.py --gene CTSC --output
+CTSC_gene_cds_intervals.tsv` on any machine with internet (these are public
+gene coordinates, not participant data), upload the TSV to the workspace
+bucket, and pass `--intervals gs://<bucket>/CTSC_gene_cds_intervals.tsv`.
+
+### Installing Nextflow offline
+
+If `nextflow` is not already in the app and it cannot download itself, get the
+self-contained `nextflow-25.10.2-dist` file from the Nextflow GitHub releases on
+a machine with internet, upload it to the workspace bucket, then in the app:
+
+```bash
+gsutil cp gs://<bucket>/tools/nextflow-25.10.2-dist ~/bin/nextflow
+chmod +x ~/bin/nextflow && export PATH=~/bin:$PATH
+NXF_OFFLINE=true nextflow -version
+```
+
+Java 17+ is required. `java -version` should show it on the Dataproc image.
