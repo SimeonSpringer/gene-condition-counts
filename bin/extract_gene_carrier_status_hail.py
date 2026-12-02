@@ -22,6 +22,13 @@ def parse_bool(value):
     )
 
 
+def normalize_vid(vid: str) -> str:
+    """Use the GRCh38 'chr' contig form, e.g. 11-123-A-G -> chr11-123-A-G.
+    The AoU VAT writes vid without 'chr'; the VDS loci use 'chr'."""
+    vid = str(vid).strip()
+    return vid if vid.startswith("chr") else "chr" + vid
+
+
 def parse_args():
     parser = argparse.ArgumentParser()
 
@@ -141,7 +148,7 @@ def read_variant_list_as_vids(path: str):
                 df["alt"].astype(str).str.strip()
             ).tolist()
 
-    vids = sorted(set(v for v in vids if v))
+    vids = sorted(set(normalize_vid(v) for v in vids if str(v).strip()))
 
     if not vids:
         raise ValueError(f"No variants found in variant list: {path}")
@@ -193,7 +200,10 @@ def import_variant_list(path: str):
         row_fields = set(variants.row)
 
         if "vid" in row_fields:
-            variants = variants.annotate(vid=hl.str(variants.vid))
+            v = hl.str(variants.vid).strip()
+            variants = variants.annotate(
+                vid=hl.if_else(v.startswith("chr"), v, "chr" + v)
+            )
         else:
             required = {"contig", "position", "ref", "alt"}
             missing = required - row_fields
@@ -266,7 +276,7 @@ def import_variant_list(path: str):
                 df["alt"].astype(str).str.strip()
             ).tolist()
 
-    vids = sorted(set(v.strip() for v in vids if str(v).strip()))
+    vids = sorted(set(normalize_vid(v) for v in vids if str(v).strip()))
 
     if not vids:
         raise ValueError(f"No variants found in variant list: {path}")
@@ -308,13 +318,29 @@ def import_and_prepare_vat(
     if require_coding:
         coding_set = hl.literal(set(coding_terms))
 
+        # consequence can hold several terms, e.g.
+        # "missense_variant,splice_region_variant": match if any term is listed.
         vat = vat.filter(
             (vat.gene_symbol == gene) &
-            coding_set.contains(vat.consequence)
+            hl.any(
+                lambda c: coding_set.contains(c.strip()),
+                vat.consequence.split(","),
+            )
         )
 
     else:
         vat = vat.filter(vat.gene_symbol == gene)
+
+    # The VAT's own vid has no "chr" prefix (e.g. 1-10049-T-TAACCCA), while
+    # the VDS contigs do. Build the join key in the VDS form from the
+    # contig/position/ref/alt columns so the two always line up.
+    contig_chr = hl.if_else(
+        vat.contig.startswith("chr"), vat.contig, "chr" + vat.contig
+    )
+    vat = vat.annotate(
+        vid=contig_chr + "-" + hl.str(vat.position) + "-" +
+            vat.ref_allele + "-" + vat.alt_allele
+    )
 
     vat = (
         vat.group_by(vat.vid)
@@ -406,7 +432,19 @@ def main():
         keep=True,
     )
 
+    # The AoU VDS is not split: one row can hold several alternate alleles.
+    # Split to one row per alt allele (minimal representation) so each row's
+    # vid matches the VAT and carrier status is per allele. Rows whose
+    # position changes under minimal representation are dropped (as in the
+    # AoU VDS tutorial).
+    vds = hl.vds.split_multi(vds, filter_changed_loci=True)
+
     mt = hl.vds.to_dense_mt(vds)
+
+    # split_multi turns LGT into GT; fall back to LGT if it is still there.
+    call_field = "GT" if "GT" in mt.entry else "LGT"
+    print(f"Genotype field used: {call_field}")
+    mt = mt.annotate_entries(_call=mt[call_field])
 
     mt = mt.annotate_rows(
         vid=(
@@ -507,10 +545,10 @@ def main():
     mt = mt.annotate_cols(
         n_selected_variants=hl.int64(n_selected_variants),
         n_called_selected_variants=hl.agg.count_where(
-            hl.is_defined(mt.LGT)
+            hl.is_defined(mt._call)
         ),
         n_carrier_selected_variants=hl.agg.count_where(
-            hl.is_defined(mt.LGT) & mt.LGT.is_non_ref()
+            hl.is_defined(mt._call) & mt._call.is_non_ref()
         ),
     )
 
